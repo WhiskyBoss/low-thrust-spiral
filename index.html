@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>低推力螺旋轉移 Low-Thrust Spiral — 離子推進與 Edelbaum 近似</title>
+<style>
+:root{--bg:#070b16;--panel:#101830;--panel2:#0b1226;--ink:#e8ecf8;--mut:#9aa7c7;--acc:#ffb347;--acc2:#5ec8ff;--ok:#5ee0a0;--bad:#ff7a7a;--line:#26335e}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(1100px 600px at 15% -10%,#123a4e 0,var(--bg) 55%);color:var(--ink);font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;line-height:1.55}
+header{padding:22px 16px 6px;max-width:1180px;margin:auto}h1{margin:0;font-size:clamp(1.5rem,4.5vw,2.4rem)}h1 .en{color:var(--acc2)}
+.sub{color:var(--mut);max-width:82ch}main{max-width:1180px;margin:auto;padding:12px 16px 30px;display:grid;gap:14px}
+.card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);border-radius:14px;padding:16px}
+.card h2{margin:0 0 8px;font-size:1.1rem}.grid{display:grid;gap:14px}@media(min-width:900px){.grid{grid-template-columns:1fr 1fr}}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
+label{font-size:.85rem;color:var(--mut);display:grid;gap:4px}input[type=range]{width:100%}input[type=number],select{background:#0a1024;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px;width:100%}
+.val{color:var(--acc);font-weight:700}
+button{background:var(--acc2);color:#02141f;border:0;border-radius:9px;padding:10px 16px;font-weight:700;cursor:pointer;font-size:1rem}
+button.ghost{background:transparent;color:var(--acc);border:1px solid var(--acc)}
+canvas{width:100%;height:auto;display:block;background:#05080f;border:1px solid var(--line);border-radius:10px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-top:10px}
+.stat{background:#0a1024;border:1px solid var(--line);border-radius:10px;padding:10px}.stat b{display:block;font-size:1.12rem;color:var(--acc2)}.stat span{color:var(--mut);font-size:.8rem}
+table{width:100%;border-collapse:collapse;font-size:.93rem}td,th{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left}
+.note{color:var(--mut);font-size:.88rem}.ok{color:var(--ok)}
+footer{max-width:1180px;margin:auto;padding:0 16px 34px;color:var(--mut);font-size:.85rem}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:.85rem;color:var(--mut);margin-top:6px}
+</style>
+</head>
+<body>
+<header>
+<h1>⚡ 低推力螺旋轉移 <span class="en">Low-Thrust Spiral</span></h1>
+<p class="sub">離子推進器推力只有幾十毫牛頓，卻能連續工作數年。本頁以<b>軌道平均化方程 RK4 積分</b>模擬準圓螺旋升軌（含 Edelbaum 最佳偏航角同時改傾角），與 <b>Edelbaum Δv 近似公式</b>對照，並計入<b>地影（eclipse）推力中斷</b>對任務時程的拉長效應。</p>
+</header>
+<main>
+<section class="card">
+<h2>① 任務參數</h2>
+<div class="controls">
+<label>起始高度 <span class="val" id="alt0v"></span><input id="alt0" type="range" min="300" max="2000" step="50" value="400"></label>
+<label>目標高度 <span class="val" id="altfv"></span><input id="altf" type="range" min="1000" max="35786" step="100" value="35786"></label>
+<label>起始傾角 (°)<input id="inc0" type="number" value="28.5" step="0.5" min="0" max="60"></label>
+<label>目標傾角 (°)<input id="incf" type="number" value="0" step="0.5" min="0" max="60"></label>
+<label>推力 (mN)<input id="thrust" type="number" value="200" step="10" min="10" max="2000"></label>
+<label>比衝 Isp (s)<input id="isp" type="number" value="3000" step="100" min="500" max="6000"></label>
+<label>初始質量 (kg)<input id="mass" type="number" value="1000" step="50" min="100" max="10000"></label>
+<label>太陽 β 角 (°)<input id="betaSun" type="number" value="0" step="5" min="-80" max="80"></label>
+<label>地影中斷
+<select id="eclipse"><option value="on" selected>開啟（進地影關機）</option><option value="off">關閉（電池足夠續推）</option></select></label>
+</div>
+<p><button id="runBtn">積分模擬</button>
+<button class="ghost" data-preset="geo">LEO→GEO 28.5° 經典案例</button>
+<button class="ghost" data-preset="meo">LEO→MEO 導航軌道</button>
+<button class="ghost" data-preset="plane">純改傾角（同高度）</button></p>
+<div class="stats" id="stats"></div>
+</section>
+<div class="grid">
+<section class="card">
+<h2>② 螺旋軌跡（俯視，半徑已壓縮顯示）</h2>
+<canvas id="spiral" width="640" height="560"></canvas>
+<div class="legend"><span style="color:#5ec8ff">● 地球</span><span style="color:#ffb347">— 螺旋（亮＝推力開，暗＝地影關機）</span><span>☀ 太陽方向 →</span></div>
+</section>
+<section class="card">
+<h2>③ 高度／傾角隨時間</h2>
+<canvas id="chart" width="640" height="560"></canvas>
+<div class="legend"><span style="color:#5ec8ff">— 高度 (km)</span><span style="color:#5ee0a0">— 傾角 (°)</span><span style="color:#ffb347">— 累積 Δv (km/s)</span></div>
+</section>
+</div>
+<section class="card">
+<h2>④ 與 Edelbaum 近似及「無地影」對照</h2>
+<div id="compare"></div>
+<p class="note">模型：準圓平均化方程 da/dt＝(2/n)·a<sub>T</sub>cosβ、di/dt＝(2/πv)·a<sub>T</sub>sinβ（法向推力每半圈反向，平均因子 2/π），β 為 Edelbaum 最佳偏航角：令 u＝(π/2)i、γ＝arg(v₀e<sup>iu₀</sup>−v<sub>f</sub>e<sup>iu<sub>f</sub></sup>)，則 β＝u−γ 使速度向量在 (v,u) 平面沿直線變化，數值 Δv 因此應與 Edelbaum 公式 Δv＝√(v₀²+v<sub>f</sub>²−2v₀v<sub>f</sub>cos(πΔi/2)) 幾乎相等。地影採圓柱影模型：衛星在地球背陽側且垂距 &lt; R⊕ 時關機（β<sub>sun</sub>≠0 時影區偏移）。質量隨推進劑消耗遞減，推力加速度 T/m 隨之上升。</p>
+</section>
+</main>
+<footer>
+<p><b>免責聲明 Disclaimer：</b>本網站為非營利教育用途。平均化準圓模型為教學示意，忽略偏心率變化、大氣阻力、J2、輻射壓與真實電源／熱控限制，數值不可作為實際任務設計依據。</p>
+</footer>
+<script>
+'use strict';
+var MU=398600.4418, RE=6378.137, G0=9.80665;
+function circV(a){return Math.sqrt(MU/a);}
+function edelbaumDV(v0,vf,dIncDeg){
+  return Math.sqrt(v0*v0+vf*vf-2*v0*vf*Math.cos(Math.PI/2*dIncDeg*Math.PI/180));
+}
+/* Eclipse fraction of a circular orbit (cylindrical shadow), betaSun = sun angle out of orbit plane */
+function eclipseFraction(a,betaSunDeg){
+  var x=RE/a, beta=Math.abs(betaSunDeg)*Math.PI/180;
+  if(Math.sin(beta)>=x)return 0;
+  return Math.acos(Math.sqrt(1-x*x)/Math.cos(beta))/Math.PI;
+}
+/* Instantaneous eclipse test: theta = argument of latitude rel. to sun projection.
+   Satellite position projected: in-plane coords (a cos th, a sin th), out-of-plane height from beta geometry
+   simplified: shadow cylinder axis along sun dir; perpendicular distance^2 = a^2(1-cos^2 th cos^2 beta). */
+function inEclipse(a,theta,betaSunDeg){
+  var beta=betaSunDeg*Math.PI/180;
+  var along=Math.cos(theta)*Math.cos(beta); // r_hat . sun_hat
+  if(along>=0)return false;
+  var perp2=a*a*(1-along*along);
+  return perp2<RE*RE;
+}
+/* Averaged low-thrust spiral integration, RK4.
+   opts: alt0,altf (km), inc0,incf (deg), thrustN, isp, mass0, eclipse(bool), betaSunDeg, stepsPerOrbit, maxDays
+   State: a, inc(rad), theta, dvAccum, mass, t. Thrust accel = T/m (km/s^2). */
+function simulate(opts){
+  var a0=RE+opts.alt0, af=RE+opts.altf;
+  var inc0=opts.inc0*Math.PI/180, incf=opts.incf*Math.PI/180;
+  var v0=circV(a0), vf=circV(af);
+  var u0=Math.PI/2*inc0, uf=Math.PI/2*incf;
+  var gamma=Math.atan2(v0*Math.sin(u0)-vf*Math.sin(uf), v0*Math.cos(u0)-vf*Math.cos(uf));
+  var mdot=opts.thrustN/(opts.isp*G0); // kg/s while thrusting
+  var spo=opts.stepsPerOrbit||60;
+  var maxT=(opts.maxDays||3650)*86400;
+  var s={a:a0,inc:inc0,theta:0,dv:0,mass:opts.mass0,t:0,thrustTime:0,eclipseTime:0};
+  var raising=af>=a0;
+  var samples=[snapshot(s,opts)];
+  var lastSampleT=0, steps=0;
+  function deriv(st){
+    var n=Math.sqrt(MU/Math.pow(st.a,3)), v=circV(st.a);
+    var beta=Math.PI/2*st.inc-gamma;
+    // pure plane change (a0==af): cos(beta) would still change a; Edelbaum steering handles via gamma,
+    // but if target a equals start and beta!=0 the averaged da/dt must be nulled by alternating
+    // tangential sign each half orbit in reality; model: if |af-a0| tiny, force da=0 and use |sin beta|.
+    var duty=1;
+    if(opts.eclipse&&inEclipse(st.a,st.theta,opts.betaSunDeg||0))duty=0;
+    var at=opts.thrustN/st.mass/1000; // km/s^2
+    var da=(2/n)*at*Math.cos(beta)*duty;
+    if(Math.abs(af-a0)<1)da=0;
+    var dinc=(2/(Math.PI*v))*at*Math.sin(beta)*duty;
+    return{a:da,inc:dinc,theta:n,dv:at*duty,mass:-mdot*duty,t:1,
+           thrustTime:duty,eclipseTime:opts.eclipse?(1-duty):0,beta:beta,duty:duty,at:at};
+  }
+  function add(st,d,h){var o={};for(var k in st)o[k]=st[k]+(d[k]||0)*h;return o;}
+  while(steps<4000000&&s.t<maxT){
+    var doneA=raising?s.a>=af:s.a<=af;
+    var doneI=Math.abs(s.inc-incf)<0.0005;
+    if(Math.abs(af-a0)<1?doneI:(doneA&&Math.abs(s.inc-incf)<0.02))break;
+    if(doneA&&Math.abs(af-a0)>=1&&Math.abs(s.inc-incf)>=0.02){
+      // reached altitude but inclination lagging (shouldn't happen with Edelbaum steering): continue plane change only
+    }
+    var period=2*Math.PI/Math.sqrt(MU/Math.pow(s.a,3));
+    var dt=period/spo;
+    var k1=deriv(s),k2=deriv(add(s,k1,dt/2)),k3=deriv(add(s,k2,dt/2)),k4=deriv(add(s,k3,dt));
+    var keys=['a','inc','theta','dv','mass','t','thrustTime','eclipseTime'];
+    for(var i=0;i<keys.length;i++){var k=keys[i];s[k]+=dt/6*(k1[k]+2*k2[k]+2*k3[k]+k4[k]);}
+    steps++;
+    if(s.t-lastSampleT>86400*2||samples.length<3){samples.push(snapshot(s,opts));lastSampleT=s.t;}
+    if(s.mass<opts.mass0*0.2)break;
+  }
+  samples.push(snapshot(s,opts));
+  var edel=edelbaumDV(v0,vf,opts.incf-opts.inc0);
+  return{days:s.t/86400,thrustDays:s.thrustTime/86400,eclipseDays:s.eclipseTime/86400,
+    dv:s.dv,edelbaum:edel,finalAlt:s.a-RE,finalInc:s.inc*180/Math.PI,
+    propellant:opts.mass0-s.mass,finalMass:s.mass,steps:steps,samples:samples,
+    revolutions:s.theta/(2*Math.PI),reached:Math.abs(s.a-af)<50&&Math.abs(s.inc-incf)<0.02,
+    beta0Deg:(u0-gamma)*180/Math.PI,betaFDeg:(uf-gamma)*180/Math.PI,
+    eclipseFraction0:eclipseFraction(a0,opts.betaSunDeg||0),
+    eclipseFractionF:eclipseFraction(af,opts.betaSunDeg||0),v0:v0,vf:vf};
+}
+function snapshot(s,opts){
+  return{tDays:s.t/86400,alt:s.a-RE,inc:s.inc*180/Math.PI,dv:s.dv,theta:s.theta,
+    eclipse:!!(opts.eclipse&&inEclipse(s.a,s.theta,opts.betaSunDeg||0)),mass:s.mass};
+}
+var state={result:null,noEclipse:null,opts:null};
+function ctx(id){var c=document.getElementById(id);return c&&c.getContext?c.getContext('2d'):null;}
+function fmt(x,d){return isFinite(x)?x.toFixed(d===undefined?2:d):'—';}
+function readOpts(){
+  return{alt0:+document.getElementById('alt0').value,altf:+document.getElementById('altf').value,
+    inc0:+document.getElementById('inc0').value,incf:+document.getElementById('incf').value,
+    thrustN:+document.getElementById('thrust').value/1000,isp:+document.getElementById('isp').value,
+    mass0:+document.getElementById('mass').value,betaSunDeg:+document.getElementById('betaSun').value,
+    eclipse:document.getElementById('eclipse').value==='on'};
+}
+function drawSpiral(res,opts){
+  var c=ctx('spiral');if(!c)return;
+  var W=640,H=560,cx=W/2,cy=H/2;c.clearRect(0,0,W,H);
+  var aMax=RE+Math.max(opts.alt0,opts.altf);
+  function rad(a){return 40+210*Math.sqrt(a/aMax);} // sqrt compression
+  c.fillStyle='#5ec8ff';c.beginPath();c.arc(cx,cy,rad(RE)*0.55,0,7);c.fill();
+  c.fillStyle='#e8ecf8';c.font='12px system-ui';c.fillText('地球',cx-14,cy+4);
+  // shadow wedge
+  c.fillStyle='rgba(120,130,180,.18)';
+  c.beginPath();c.moveTo(cx,cy);c.arc(cx,cy,255,Math.PI*0.82,Math.PI*1.18);c.closePath();c.fill();
+  c.fillStyle='#ffd94d';c.font='20px system-ui';c.fillText('☀',W-36,34);
+  var smp=res.samples;
+  // resample finely for spiral shape: samples are every 2 days; theta wraps many times.
+  // Draw using sample theta (aliasing acceptable as texture) plus smooth radius envelope circles.
+  [opts.alt0,opts.altf].forEach(function(alt){
+    c.strokeStyle='rgba(154,167,199,.45)';c.setLineDash([4,4]);c.beginPath();
+    c.arc(cx,cy,rad(RE+alt),0,7);c.stroke();c.setLineDash([]);
+  });
+  c.lineWidth=1.6;
+  for(var i=1;i<smp.length;i++){
+    var p=smp[i-1],q=smp[i];
+    c.strokeStyle=q.eclipse?'rgba(255,179,71,.25)':'rgba(255,179,71,.9)';
+    c.beginPath();
+    c.moveTo(cx+rad(RE+p.alt)*Math.cos(p.theta),cy-rad(RE+p.alt)*Math.sin(p.theta));
+    c.lineTo(cx+rad(RE+q.alt)*Math.cos(q.theta),cy-rad(RE+q.alt)*Math.sin(q.theta));
+    c.stroke();
+  }
+  c.fillStyle='#9aa7c7';c.font='12px system-ui';
+  c.fillText('起始 '+opts.alt0+' km',cx+rad(RE+opts.alt0)*0.72,cy-rad(RE+opts.alt0)*0.72);
+  c.fillText('目標 '+opts.altf+' km',cx+rad(RE+opts.altf)*0.72,cy-rad(RE+opts.altf)*0.72);
+  c.fillText('灰色扇形＝地影方向（背陽）',16,H-14);
+}
+function drawChart(res){
+  var c=ctx('chart');if(!c)return;
+  var W=640,H=560,padL=56,padB=44,padT=18,padR=16,pw=W-padL-padR,ph=H-padT-padB;
+  c.clearRect(0,0,W,H);
+  var smp=res.samples,tMax=Math.max(1,res.days);
+  var altMax=Math.max.apply(null,smp.map(function(s){return s.alt;}))*1.05;
+  var incMax=Math.max(10,Math.max.apply(null,smp.map(function(s){return s.inc;}))*1.1);
+  var dvMax=Math.max(0.1,res.dv*1.1);
+  c.strokeStyle='#26335e';c.strokeRect(padL,padT,pw,ph);
+  c.fillStyle='#9aa7c7';c.font='12px system-ui';
+  for(var k=0;k<=4;k++){
+    c.fillText(Math.round(tMax*k/4)+' 天',padL+pw*k/4-16,H-22);
+    c.fillText(Math.round(altMax*k/4)+'',8,padT+ph-ph*k/4+4);
+  }
+  function line(get,max,col){
+    c.strokeStyle=col;c.lineWidth=2;c.beginPath();
+    smp.forEach(function(s,i){
+      var x=padL+pw*s.tDays/tMax,y=padT+ph-ph*Math.min(1,get(s)/max);
+      i?c.lineTo(x,y):c.moveTo(x,y);
+    });c.stroke();
+  }
+  line(function(s){return s.alt;},altMax,'#5ec8ff');
+  line(function(s){return s.inc;},incMax,'#5ee0a0');
+  line(function(s){return s.dv;},dvMax,'#ffb347');
+}
+function run(){
+  var opts=readOpts();state.opts=opts;
+  document.getElementById('alt0v').textContent=opts.alt0+' km';
+  document.getElementById('altfv').textContent=opts.altf+' km';
+  var t0=Date.now();
+  var res=simulate(opts);state.result=res;
+  var optsNE=Object.assign({},opts,{eclipse:false});
+  var resNE=simulate(optsNE);state.noEclipse=resNE;
+  document.getElementById('stats').innerHTML=
+   '<div class="stat"><b>'+fmt(res.days,0)+' 天</b><span>任務時程（'+fmt(res.days/365.25,2)+' 年）</span></div>'+
+   '<div class="stat"><b>'+fmt(res.dv,3)+' km/s</b><span>數值積分 Δv</span></div>'+
+   '<div class="stat"><b>'+fmt(res.edelbaum,3)+' km/s</b><span>Edelbaum 近似 Δv</span></div>'+
+   '<div class="stat"><b>'+fmt(res.propellant,1)+' kg</b><span>推進劑消耗（Isp '+opts.isp+' s）</span></div>'+
+   '<div class="stat"><b>'+fmt(res.eclipseDays,0)+' 天</b><span>地影關機累計</span></div>'+
+   '<div class="stat"><b>'+fmt(res.revolutions,0)+' 圈</b><span>總繞行圈數（RK4 '+res.steps+' 步，'+(Date.now()-t0)+' ms）</span></div>';
+  var errPct=(res.dv-res.edelbaum)/res.edelbaum*100;
+  document.getElementById('compare').innerHTML='<table>'+
+   '<tr><th>項目</th><th>數值積分（地影'+(opts.eclipse?'開':'關')+'）</th><th>對照</th></tr>'+
+   '<tr><td>Δv</td><td>'+fmt(res.dv,4)+' km/s</td><td>Edelbaum '+fmt(res.edelbaum,4)+' km/s（差 '+fmt(errPct,2)+'%）</td></tr>'+
+   '<tr><td>時程</td><td>'+fmt(res.days,1)+' 天</td><td>無地影 '+fmt(resNE.days,1)+' 天（地影拉長 '+fmt(res.days-resNE.days,1)+' 天，'+fmt((res.days/resNE.days-1)*100,1)+'%）</td></tr>'+
+   '<tr><td>推力開啟時間</td><td>'+fmt(res.thrustDays,1)+' 天</td><td>佔空比 '+fmt(res.thrustDays/res.days*100,1)+'%</td></tr>'+
+   '<tr><td>地影比例</td><td>起始軌道 '+fmt(res.eclipseFraction0*100,1)+'%</td><td>目標軌道 '+fmt(res.eclipseFractionF*100,1)+'%（高度越高影越小）</td></tr>'+
+   '<tr><td>Edelbaum 偏航角 β</td><td>'+fmt(res.beta0Deg,1)+'° → '+fmt(res.betaFDeg,1)+'°</td><td>β＝(π/2)i−γ，隨傾角變化</td></tr>'+
+   '<tr><td>終點</td><td>'+fmt(res.finalAlt,0)+' km，'+fmt(res.finalInc,2)+'°</td><td>目標 '+opts.altf+' km，'+opts.incf+'° '+(res.reached?'<span class="ok">✓ 抵達</span>':'（未完全抵達）')+'</td></tr>'+
+   '<tr><td>圓軌道速度</td><td>v₀＝'+fmt(res.v0,3)+' km/s</td><td>v<sub>f</sub>＝'+fmt(res.vf,3)+' km/s（升軌反而減速）</td></tr></table>';
+  drawSpiral(res,opts);drawChart(res);
+}
+function preset(name){
+  var set=function(id,v){document.getElementById(id).value=v;};
+  if(name==='geo'){set('alt0',400);set('altf',35786);set('inc0',28.5);set('incf',0);set('thrust',200);}
+  if(name==='meo'){set('alt0',400);set('altf',20200);set('inc0',28.5);set('incf',55);set('thrust',300);}
+  if(name==='plane'){set('alt0',1000);set('altf',1000);set('inc0',0);set('incf',30);set('thrust',200);}
+  run();
+}
+function init(){
+  document.getElementById('runBtn').addEventListener('click',run);
+  document.querySelectorAll('[data-preset]').forEach(function(b){
+    b.addEventListener('click',function(){preset(b.getAttribute('data-preset'));});
+  });
+  ['alt0','altf'].forEach(function(id){
+    document.getElementById(id).addEventListener('input',function(){
+      document.getElementById(id+'v').textContent=document.getElementById(id).value+' km';
+    });
+  });
+  run();
+}
+window.__app={simulate:simulate,edelbaumDV:edelbaumDV,eclipseFraction:eclipseFraction,
+  inEclipse:inEclipse,circV:circV,state:state,MU:MU,RE:RE};
+init();
+</script>
+</body>
+</html>
